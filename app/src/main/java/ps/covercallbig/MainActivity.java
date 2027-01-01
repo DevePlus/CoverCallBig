@@ -3,6 +3,10 @@ package ps.covercallbig;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Insets;
+import android.os.Build;
+import android.view.WindowInsets;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -47,11 +51,11 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
 
-    private static final String[] PERMISSIONS = {
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.READ_CALL_LOG,
-            Manifest.permission.CALL_PHONE
-    };
+    // نسخة المتجر لا تقرأ سجل المكالمات: سياسة Google Play تحصره بتطبيق الهاتف الافتراضي
+    private static final String[] PERMISSIONS = BuildConfig.CALL_LOG
+            ? new String[]{Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALL_LOG,
+                    Manifest.permission.CALL_PHONE}
+            : new String[]{Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE};
     private static final int[] COLORS = {
             0xFF0F9D6E, 0xFF2F6FED, 0xFF8B52D9, 0xFFD9534F, 0xFFC77700, 0xFF0E8FA8, 0xFFC2457F
     };
@@ -59,6 +63,8 @@ public class MainActivity extends Activity {
     private static final class Person {
         String name;
         String photo;
+        String lookup;
+        boolean starred;
         Bitmap bitmap;
         int calls;
         long last;
@@ -95,6 +101,13 @@ public class MainActivity extends Activity {
         message.setTextColor(Color.WHITE);
         message.setGravity(Gravity.CENTER);
         root.addView(message);
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        }
         setContentView(root);
     }
 
@@ -105,7 +118,8 @@ public class MainActivity extends Activity {
             load();
             return;
         }
-        showMessage("اسمح بالوصول لجهات الاتصال وسجل المكالمات\nافتح التطبيق أول مرة على الشاشة الداخلية\nاضغط هنا للسماح", v -> {
+        showMessage((BuildConfig.CALL_LOG ? "اسمح بالوصول لجهات الاتصال وسجل المكالمات" : "اسمح بالوصول لجهات الاتصال والهاتف")
+                + "\nاضغط هنا للسماح", v -> {
             // بعد الرفض المتكرر لا يظهر طلب الإذن، فنفتح إعدادات التطبيق
             boolean blocked = asked;
             for (String p : PERMISSIONS) {
@@ -199,7 +213,8 @@ public class MainActivity extends Activity {
         Map<Long, Person> byId = new HashMap<>();
         Map<String, Person> byNumber = new HashMap<>();
         String[] columns = {Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER,
-                Phone.PHOTO_THUMBNAIL_URI, Phone.IS_SUPER_PRIMARY};
+                Phone.PHOTO_THUMBNAIL_URI, Phone.IS_SUPER_PRIMARY,
+                Phone.LOOKUP_KEY, Phone.STARRED};
         try (Cursor c = getContentResolver().query(Phone.CONTENT_URI, columns, null, null, null)) {
             while (c != null && c.moveToNext()) {
                 String number = c.getString(2);
@@ -211,6 +226,8 @@ public class MainActivity extends Activity {
                     p.name = c.getString(1) == null ? number : c.getString(1);
                     p.photo = c.getString(3);
                     p.number = number;
+                    p.lookup = c.getString(5);
+                    p.starred = c.getInt(6) != 0;
                     byId.put(c.getLong(0), p);
                 }
                 if (c.getInt(4) != 0) p.number = number;
@@ -219,18 +236,13 @@ public class MainActivity extends Activity {
             }
         }
 
-        String[] callColumns = {CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE};
-        try (Cursor c = getContentResolver().query(CallLog.Calls.CONTENT_URI, callColumns, null, null, null)) {
-            while (c != null && c.moveToNext()) {
-                int type = c.getInt(1);
-                // تُحسب المكالمات الصادرة والواردة المُجابة فقط
-                if (type != CallLog.Calls.OUTGOING_TYPE && type != CallLog.Calls.INCOMING_TYPE) continue;
-                String key = key(c.getString(0));
-                Person p = byNumber.get(key);
-                if (p == null) continue;
-                p.calls++;
-                p.last = Math.max(p.last, c.getLong(2));
-                p.numberCalls.merge(key, 1, Integer::sum);
+        if (BuildConfig.CALL_LOG) {
+            countFromCallLog(byNumber);
+        } else {
+            SharedPreferences counts = counts();
+            for (Person p : byId.values()) {
+                p.calls = counts.getInt("n:" + p.lookup, 0);
+                p.last = counts.getLong("t:" + p.lookup, 0);
             }
         }
 
@@ -254,9 +266,31 @@ public class MainActivity extends Activity {
         Collections.sort(result, (a, b) -> {
             if (a.calls != b.calls) return Integer.compare(b.calls, a.calls);
             if (a.last != b.last) return Long.compare(b.last, a.last);
+            if (a.starred != b.starred) return a.starred ? -1 : 1;
             return names.compare(a.name, b.name);
         });
         return result;
+    }
+
+    private void countFromCallLog(Map<String, Person> byNumber) {
+        String[] callColumns = {CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE};
+        try (Cursor c = getContentResolver().query(CallLog.Calls.CONTENT_URI, callColumns, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                int type = c.getInt(1);
+                // تُحسب المكالمات الصادرة والواردة المُجابة فقط
+                if (type != CallLog.Calls.OUTGOING_TYPE && type != CallLog.Calls.INCOMING_TYPE) continue;
+                String key = key(c.getString(0));
+                Person p = byNumber.get(key);
+                if (p == null) continue;
+                p.calls++;
+                p.last = Math.max(p.last, c.getLong(2));
+                p.numberCalls.merge(key, 1, Integer::sum);
+            }
+        }
+    }
+
+    private SharedPreferences counts() {
+        return getSharedPreferences("counts", MODE_PRIVATE);
     }
 
     private void call(Person p) {
@@ -264,6 +298,10 @@ public class MainActivity extends Activity {
         try {
             getSystemService(TelecomManager.class)
                     .placeCall(Uri.fromParts("tel", p.number, null), new Bundle());
+            if (!BuildConfig.CALL_LOG) {
+                counts().edit().putInt("n:" + p.lookup, p.calls + 1)
+                        .putLong("t:" + p.lookup, System.currentTimeMillis()).apply();
+            }
             Toast.makeText(this, "جارِ الاتصال بـ " + p.name, Toast.LENGTH_SHORT).show();
         } catch (RuntimeException e) {
             Toast.makeText(this, "تعذّر إجراء المكالمة", Toast.LENGTH_LONG).show();

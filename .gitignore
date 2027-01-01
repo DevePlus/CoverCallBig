@@ -9,5 +9,3 @@ signing.properties
 *.log
 .idea/
 *.iml
-/shots/
-/store/

@@ -11,6 +11,12 @@
 ## الفكرة
 تجربة كاملة من الشاشة الخارجية، دون فتح الهاتف.
 
+## نسختان
+| | الترتيب |
+| --- | --- |
+| **GitHub** (ملف APK هنا) | حسب سجل مكالمات الهاتف |
+| **Google Play** (قيد التجهيز) | حسب اتصالاتك من التطبيق، والمفضلة أولاً. لا تقرأ السجل |
+
 ## التثبيت
 1. نزّل ملف APK من [صفحة الإصدارات](../../releases/latest) وثبّته.
 2. على Galaxy Z Flip 4: ثبّت **Good Lock ← MultiStar**، وأضف «اتصال خارجي» إلى قائمة **Launcher** على الشاشة الخارجية.
@@ -33,9 +39,9 @@
 
 Your contacts on the Galaxy Z Flip **cover screen**, most called first. One tap calls. The idea is to get things done on the cover screen without unfolding. The interface is in Arabic.
 
-Outgoing and answered incoming calls are counted. No internet permission.
+Two variants: `full` (GitHub) orders by the phone's call log; `play` (Google Play) orders by calls made in the app, favorites first. No internet permission.
 
-**Build** (JDK 21, Android SDK 36): `./gradlew :app:assembleRelease`
+**Build** (JDK 21, Android SDK 36): `./gradlew :app:assembleFullRelease :app:bundlePlayRelease`. Release signing reads `~/.covercallbig-signing/signing.properties`.
 
 **Cover screen apps:** CoverCallBig · [UssdCover](https://github.com/DevePlus/UssdCover)
 
